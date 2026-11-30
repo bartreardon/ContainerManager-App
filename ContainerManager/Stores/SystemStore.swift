@@ -28,6 +28,12 @@ final class SystemStore {
     /// A pending update message for the interface to present. The store decides what
     /// there is to say and what can be done about it; the view decides how it looks.
     var updateSummary: UpdateSummary?
+    /// Starts what was running before ContainerManager stopped the services. Set by the
+    /// app, which owns the stores that know how to start each kind of thing.
+    var resumeWorkload: ((RunningWorkload) async -> Void)?
+    /// What was running at the last stop, waiting for the services to come back. Kept in
+    /// memory only: after a relaunch, starting things from long ago would be a surprise.
+    private var pendingWorkload: RunningWorkload?
 
     /// Latest container release available on GitHub when it's newer than the installed
     /// CLI; nil when up to date or unknown. Drives the passive "update available" badge.
@@ -106,6 +112,7 @@ final class SystemStore {
                 return
             }
             status = await baseEnvironmentReady() ? .running : .baseEnvMissing
+            if status == .running { resumePendingWorkload() }
             return
         }
 
@@ -133,6 +140,7 @@ final class SystemStore {
     func stop() async {
         guard status == .running || status == .baseEnvMissing else { return }
         status = .stopping
+        let workload = await workloadToResume()
         do {
             let result = try await CLIRunner.run(["system", "stop"])
             if result.exitCode != 0 {
@@ -141,6 +149,7 @@ final class SystemStore {
         } catch {
             lastError = PresentedError(title: "Failed to stop container services", error: error)
         }
+        pendingWorkload = workload
         status = .unknown
         health = nil
         await refresh()
@@ -154,7 +163,9 @@ final class SystemStore {
     func restart() async {
         guard status == .running || status == .baseEnvMissing else { return }
         status = .stopping
+        let workload = await workloadToResume()
         _ = try? await CLIRunner.run(["system", "stop"])
+        pendingWorkload = workload
         health = nil
         await performStart(stopFirst: false)
     }
@@ -376,7 +387,11 @@ final class SystemStore {
         installProgress = InstallProgress(title: "Updating container", step: "")
         if wasRunning {
             installProgress?.step = "Stopping container services…"
+            // Stored only once the stop is done: nothing marks the services as stopping
+            // here, so a refresh mid-stop would otherwise see them running and resume.
+            let workload = await workloadToResume()
             _ = try? await CLIRunner.run(["system", "stop"])
+            pendingWorkload = workload
             health = nil
         }
         availableUpdate = nil
@@ -413,12 +428,32 @@ final class SystemStore {
 
     // MARK: Helpers
 
+    /// What's running now, if the setting wants it started again after the stop that's
+    /// about to happen. Call while the services are still up.
+    private func workloadToResume() async -> RunningWorkload? {
+        guard AppDefaults.resumeAfterServicesStart else { return nil }
+        let workload = await RunningWorkload.capture()
+        return workload.isEmpty ? nil : workload
+    }
+
+    /// Hands the last stop's workload over to be started, once. Whoever started the
+    /// services, the app or `container system start` in a terminal, it runs on the first
+    /// refresh that finds them running.
+    private func resumePendingWorkload() {
+        guard let workload = pendingWorkload else { return }
+        pendingWorkload = nil
+        guard AppDefaults.resumeAfterServicesStart, let resumeWorkload else { return }
+        Task { await resumeWorkload(workload) }
+    }
+
     private func performStart(stopFirst: Bool) async {
         status = .starting
         actionOutput = []
         do {
             if stopFirst {
+                let workload = await workloadToResume()
                 _ = try? await CLIRunner.run(["system", "stop"])
+                pendingWorkload = workload
             }
             // --enable-kernel-install answers the CLI's interactive kernel prompt.
             // The first start downloads a kernel and base filesystem; no timeout here.

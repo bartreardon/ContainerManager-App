@@ -43,6 +43,7 @@ enum AppDefaults {
     static let updateCheckFrequencyKey = "updateCheckFrequency"
     static let lastUpdateCheckKey = "lastUpdateCheck"
     static let helperTurnedOffKey = "privilegedHelperTurnedOff"
+    static let resumeAfterServicesStartKey = "resumeAfterServicesStart"
 
     // Notifications. Off by default: an app that starts talking before being asked is
     // one people silence permanently.
@@ -94,6 +95,13 @@ enum AppDefaults {
     static var helperTurnedOff: Bool {
         get { UserDefaults.standard.bool(forKey: helperTurnedOffKey) }
         set { UserDefaults.standard.set(newValue, forKey: helperTurnedOffKey) }
+    }
+
+    /// Start the containers, machines and stacks that were running when ContainerManager
+    /// stopped the services, once the services are back. Off by default: starting things
+    /// nobody just asked for is a surprise unless you've chosen it.
+    static var resumeAfterServicesStart: Bool {
+        UserDefaults.standard.bool(forKey: resumeAfterServicesStartKey)
     }
 
     /// Master switch. Every other notification setting is read only when this is on.

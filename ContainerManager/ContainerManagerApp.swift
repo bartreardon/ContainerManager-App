@@ -32,6 +32,14 @@ struct ContainerManagerApp: App {
         let containers = ContainersStore()
         let stacks = StacksStore()
         let stats = StatsStore()
+        // Machines first, as the heaviest to boot; stacks through their own Start, so
+        // services come up in dependency order with their addresses reconciled. Each store
+        // reports its own failures, so one that won't start doesn't hold up the rest.
+        system.resumeWorkload = { workload in
+            for id in workload.machines { await machines.boot(id: id) }
+            for name in workload.stacks { await stacks.start(name: name) }
+            for id in workload.containers { await containers.start(id: id) }
+        }
         _systemStore = State(initialValue: system)
         _machinesStore = State(initialValue: machines)
         _containersStore = State(initialValue: containers)
