@@ -2,7 +2,7 @@
 
 All notable changes to ContainerManager.
 
-## Unreleased
+## 1.2.0 — 2026-11-30
 
 Moves to Apple's container 1.7.1. Along the way, 1.4.1 fixed a number of security issues in image loading and unpacking, and the app picks up new capabilities from 1.4.1 and 1.6.0.
 
