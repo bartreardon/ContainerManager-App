@@ -86,9 +86,15 @@ final class SystemStore {
             return
         }
 
+        // Since container 1.6 this runs `launchctl print`, which needs the launchd domain
+        // in front of the label; a bare label is a usage error. As `container system
+        // status` does, an unanswerable probe falls through to the health ping, whose
+        // answer is the one that counts. Treating the error as "not registered" showed
+        // running services as stopped, and Start couldn't change that.
         let label = Self.apiServerLabel
         let registered = await Task.detached {
-            (try? ServiceManager.isRegistered(fullServiceLabel: label)) ?? false
+            guard let domain = try? ServiceManager.getDomainString() else { return true }
+            return (try? ServiceManager.isRegistered(fullServiceLabel: "\(domain)/\(label)")) ?? true
         }.value
 
         if registered, let health = try? await ClientHealthCheck.ping(timeout: .seconds(3)) {
