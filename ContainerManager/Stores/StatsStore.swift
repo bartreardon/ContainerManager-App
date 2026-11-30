@@ -49,10 +49,14 @@ final class StatsStore {
     private var issued: [String: Date] = [:]
     private var loop: Task<Void, Never>?
 
-    /// One connection for the life of the store. Every other store builds a client per
-    /// call, which is fine at one call per action; at one per container every two seconds
-    /// it's a mach connection created and activated over and over.
-    private let client = ContainerClient()
+    /// One connection, reused while it works. Every other store builds a client per call,
+    /// which is fine at one call per action; at one per container every two seconds it's
+    /// a mach connection created and activated over and over.
+    ///
+    /// `ContainerClient()` connects as soon as it's made, and XPC never revives a
+    /// connection that went bad: one made before the services were running, or to services
+    /// that have since restarted. Every call on it fails, so a failed call swaps it out.
+    private var client = ContainerClient()
 
     func series(for id: String) -> StatsSeries? {
         series[id]
@@ -118,14 +122,18 @@ final class StatsStore {
         retained.removeAll { ids.contains($0) }
         retained.append(contentsOf: ids.sorted())
 
-        let claimed = observers.values
-            .reduce(into: backgroundIds) { $0.formUnion($1) }
+        let claimed = claimedIds
         while retained.count > Self.retentionLimit {
             // Never evict something a view is showing or the watcher is watching, however
             // old the claim.
             guard let index = retained.firstIndex(where: { !claimed.contains($0) }) else { break }
             forget(retained.remove(at: index))
         }
+    }
+
+    /// Everything a view is showing or the watcher is watching.
+    private var claimedIds: Set<String> {
+        observers.values.reduce(into: backgroundIds) { $0.formUnion($1) }
     }
 
     private func forget(_ id: String) {
@@ -203,11 +211,18 @@ final class StatsStore {
             // in flight; a late reply shouldn't resurrect it.
             guard retained.contains(id) else { return }
             guard let stats else {
-                // A container that stopped mid-tick fails its stats call. That's the
-                // expected race, not a fault, so the series goes quietly rather than
-                // raising an error the way the other stores would.
+                // Usually a container that stopped mid-tick: the expected race, not a
+                // fault, so the series goes quietly rather than raising an error the way
+                // the other stores would. But it's also what a dead connection returns,
+                // so the next call gets a fresh one.
+                self.client = ContainerClient()
                 forget(id)
-                retained.removeAll { $0 == id }
+                // Something still on screen keeps its place and is asked again next tick.
+                // Dropping it left the pane on "Measuring…" for as long as it stayed open,
+                // since nothing re-claims it until the pane's task restarts.
+                if !claimedIds.contains(id) {
+                    retained.removeAll { $0 == id }
+                }
                 return
             }
             series[id, default: StatsSeries()].append(StatsSample(stats), at: Date())

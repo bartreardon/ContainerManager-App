@@ -31,6 +31,7 @@ struct SettingsView: View {
     @State private var dnsError: PresentedError?
     @State private var helperError: PresentedError?
     @State private var showUninstallConfirmation = false
+    @AppStorage(AppDefaults.resumeAfterServicesStartKey) private var resumeAfterServicesStart = false
 
     var body: some View {
         Form {
@@ -114,10 +115,11 @@ struct SettingsView: View {
                         ProgressView().controlSize(.small)
                     }
                 }
+                Toggle("Restore running containers and machines", isOn: $resumeAfterServicesStart)
             } header: {
                 Text("Services")
             } footer: {
-                Text("Restarting stops every running container and machine, then starts the services again. Needed after changing something the services only read at startup, such as the DNS domain below.")
+                Text("Stopping or restarting the services stops every running container and machine. Restart is needed after changing something the services only read at startup, such as the DNS domain below. With Restore running containers and machines on, whatever was running when ContainerManager stopped the services starts again once they're back, including after an update. Stacks start in order, with their addresses updated.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
